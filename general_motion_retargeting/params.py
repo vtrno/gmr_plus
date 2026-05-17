@@ -67,6 +67,9 @@ IK_CONFIG_DICT = {
         "tienkung": IK_CONFIG_ROOT / "smplh_to_tienkung.json",
         "myofullbody": IK_CONFIG_ROOT / "smplh_to_myofullbody.json",
     },
+    "skel":{
+        'myofullbody' : IK_CONFIG_ROOT / "skel_to_myofullbody.json",
+    },
     "bvh_lafan1":{
         "unitree_g1": IK_CONFIG_ROOT / "bvh_lafan1_to_g1.json",
         "unitree_g1_with_hands": IK_CONFIG_ROOT / "bvh_lafan1_to_g1.json",
