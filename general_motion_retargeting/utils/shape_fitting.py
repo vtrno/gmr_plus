@@ -75,14 +75,27 @@ SMPL_TPOSE_ROTATIONS = {
     "unitree_h1": [np.pi / 2, 0.0, np.pi / 2],
 }
 
+# SKEL native frame rotations for each robot's coordinate system.
+# myofullbody: rotate about X so SKEL +Z points toward MuJoCo +Y.
+SKEL_TPOSE_ROTATIONS = {
+    "myofullbody": [np.pi / 2, 0.0, 0.0],
+}
+
 # Default rotation for unknown robots
 SMPL_TPOSE_DEFAULT = [np.pi / 2, 0.0, 0.0]
+SKEL_TPOSE_DEFAULT = [np.pi / 2, 0.0, 0.0]
 
 
 def get_smpl_tpose_rotation(robot_type: str) -> np.ndarray:
     """Get the SMPL T-pose pelvis rotation for a specific robot."""
     euler_xyz = SMPL_TPOSE_ROTATIONS.get(robot_type, SMPL_TPOSE_DEFAULT)
     return sRot.from_euler("xyz", euler_xyz, degrees=False).as_rotvec()
+
+
+def get_skel_tpose_rotation_matrix(robot_type: str) -> np.ndarray:
+    """Get the SKEL native-to-robot frame rotation for a specific robot."""
+    euler_xyz = SKEL_TPOSE_ROTATIONS.get(robot_type, SKEL_TPOSE_DEFAULT)
+    return sRot.from_euler("xyz", euler_xyz, degrees=False).as_matrix()
 
 
 def check_torch_availability():
