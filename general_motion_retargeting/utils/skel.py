@@ -1,4 +1,5 @@
 import json
+import pickle
 
 import numpy as np
 import torch
@@ -8,6 +9,12 @@ from skel.kin_skel import skel_joints_name
 from skel.skel_model import SKEL, SKELOutput
 
 SKEL_BATCH_SIZE = 16
+LEGACY_SKEL_GROUND_R = [
+    [0.99958003, -0.02115855, 0.01980157],
+    [0.01756727, -0.10101446, -0.99472982],
+    [0.02304729, 0.99465996, -0.10060034],
+]
+LEGACY_SKEL_GROUND_T = [-0.02371059, 1.28765595, 0.16481514]
 MYOFULLBODY_SKEL_JOINT_NAMES = [
     "pelvis",
     "lumbar_body",
@@ -28,26 +35,68 @@ MYOFULLBODY_SKEL_JOINT_NAMES = [
     "toes_r",
 ]
 
-def load_skel_file(skel_file:str, skel_body_model_path:str, in_out:tuple=(0, -1), fitted_shape_path=None):
-    # Optimized for the JSON input but could be adapted
+def _slice_motion_tensor(values, in_out):
+    tensor = torch.as_tensor(values).float()
+    if in_out[-1] == -1:
+        return tensor[in_out[0]:]
+    return tensor[in_out[0]:in_out[1]]
+
+
+def _load_ground_transform(raw_skel_data, default_to_legacy=False):
+    if 'ground_transform' in raw_skel_data:
+        raw_transform = raw_skel_data['ground_transform']
+        return {
+            'R': torch.as_tensor(raw_transform['R']).float().reshape(1, 3, 3),
+            'T': torch.as_tensor(raw_transform['T']).float().reshape(1, 1, 3)
+        }
+
+    if default_to_legacy:
+        # The legacy PKL examples store the same camera-frame SKEL params as demo_json,
+        # but omit the camera-to-ground transform that JSON carries explicitly.
+        return {
+            'R': torch.as_tensor(LEGACY_SKEL_GROUND_R).float().reshape(1, 3, 3),
+            'T': torch.as_tensor(LEGACY_SKEL_GROUND_T).float().reshape(1, 1, 3)
+        }
+
+    return {
+        'R': torch.eye(3).reshape(1, 3, 3),
+        'T': torch.zeros(1, 1, 3)
+    }
+
+
+def _load_skel_motion_data(skel_file: str, in_out: tuple = (0, -1)):
     if skel_file.lower().endswith('.json'):
         with open(skel_file) as f:
             raw_skel_data = json.load(f)
-            if in_out[-1] == -1:
-                in_out = (0, len(raw_skel_data['skel_params']['skel_params'])) # Avoid some problems if indexing with -1 ? Probably unnecessary
-            skel_data = {
-                'gender':raw_skel_data['gender'],
-                'poses':torch.as_tensor(raw_skel_data['skel_params']['skel_params']).float()[in_out[0]:in_out[1]],
-                'betas':torch.as_tensor(raw_skel_data['skel_params']['skel_shapes']).float()[in_out[0]:in_out[1]],
-                'transl':torch.as_tensor(raw_skel_data['skel_params']['pred_cam_transl']).float()[in_out[0]:in_out[1]],
-            }
-            transform = {
-                'R':torch.as_tensor(raw_skel_data['ground_transform']['R']).float().reshape(1, 3, 3),
-                'T':torch.as_tensor(raw_skel_data['ground_transform']['T']).float().reshape(1, 1, 3)
-            }
+        skel_data = {
+            'gender': raw_skel_data['gender'],
+            'poses': _slice_motion_tensor(raw_skel_data['skel_params']['skel_params'], in_out),
+            'betas': _slice_motion_tensor(raw_skel_data['skel_params']['skel_shapes'], in_out),
+            'transl': _slice_motion_tensor(raw_skel_data['skel_params']['pred_cam_transl'], in_out),
+        }
+        transform = _load_ground_transform(raw_skel_data)
+        return skel_data, transform
 
-    else:
-        raise NotImplementedError(f"Support for .{skel_file.split('.')[-1]} files is not implemented")
+    if skel_file.lower().endswith('.pkl'):
+        with open(skel_file, 'rb') as f:
+            raw_skel_data = pickle.load(f)
+        trans_key = 'trans' if 'trans' in raw_skel_data else 'transl'
+        skel_data = {
+            'gender': raw_skel_data['gender'],
+            'poses': _slice_motion_tensor(raw_skel_data['poses'], in_out),
+            'betas': _slice_motion_tensor(raw_skel_data['betas'], in_out),
+            'transl': _slice_motion_tensor(raw_skel_data[trans_key], in_out),
+        }
+        if skel_data['betas'].ndim == 1:
+            skel_data['betas'] = skel_data['betas'].reshape(1, -1).repeat(len(skel_data['poses']), 1)
+        transform = _load_ground_transform(raw_skel_data, default_to_legacy=True)
+        return skel_data, transform
+
+    raise NotImplementedError(f"Support for .{skel_file.split('.')[-1]} files is not implemented")
+
+
+def load_skel_file(skel_file:str, skel_body_model_path:str, in_out:tuple=(0, -1), fitted_shape_path=None):
+    skel_data, transform = _load_skel_motion_data(skel_file, in_out)
 
     body_model = SKEL(skel_data["gender"], skel_body_model_path)
     fitted_scale = None
